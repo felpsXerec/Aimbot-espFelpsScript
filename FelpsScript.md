@@ -1,7 +1,7 @@
 -- Felps Hub v2.0 | Belo Horizonte MG | Xeno
 -- Key: ??? | LeftAlt abre/fecha o menu (configuravel)
 -- v2.0: notificacoes com som, imagem fixa, inventario, estatisticas, ajuda, atualizacoes
---     (veja CFG.BRAND_URL_VERSION_2.2 e CFG.OWNER_IDS no topo do script)
+--     (veja CFG.BRAND_URL e CFG.OWNER_IDS no topo do script)
 
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
@@ -3939,4 +3939,4 @@ build()
 end
 
 RefreshPreview()
-print("Felps Hub v" .. CFG.SCRIPT_VERSION_2.2 .. " carregado | tecla do menu: " .. MenuKey.Name .. " (configuravel em Configuracoes)")
+print("Felps Hub v" .. CFG.SCRIPT_VERSION .. " carregado | tecla do menu: " .. MenuKey.Name .. " (configuravel em Configuracoes)")
