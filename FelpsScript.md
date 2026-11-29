@@ -1,7 +1,7 @@
--- BH Hub v5 | Belo Horizonte MG | Xeno
+-- Felps Hub v2.0 | Belo Horizonte MG | Xeno
 -- Key: ??? | LeftAlt abre/fecha o menu (configuravel)
--- v5: notificacoes com som, imagem fixa do dono, inventario real, otimizado
---     (veja BRAND_URL e OWNER_IDS no topo do script)
+-- v2.0: notificacoes com som, imagem fixa, inventario, estatisticas, ajuda, atualizacoes
+--     (veja CFG.BRAND_URL_VERSION_2.2 e CFG.OWNER_IDS no topo do script)
 
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
@@ -17,18 +17,31 @@ local Camera = Workspace.CurrentCamera
 local GuiParent = (gethui and gethui()) or CoreGui
 local KEY = "HFDEGH-FJHKWA-32GHJD"
 
+local CFG = {}
 -- ====== CONFIGURACAO DO DONO ======
--- BRAND_URL: link RAW (https) de um arquivo de texto com UMA linha: o ID da imagem
+-- CFG.BRAND_URL: link RAW (https) de um arquivo de texto com UMA linha: o ID da imagem
 --   (ex: 123456789), rbxassetid://... ou um link https de imagem. So quem controla esse
 --   arquivo consegue trocar a imagem, e ela muda para TODOS os usuarios.
--- OWNER_IDS: UserIds do dono (libera o painel "Dono" no menu).
-local BRAND_URL = ""
-local OWNER_IDS = {7415387080}
+-- CFG.OWNER_IDS: UserIds do dono (libera o painel "Dono" no menu).
+CFG.BRAND_URL = ""
+CFG.OWNER_IDS = {}
+-- CFG.WELCOME_SOUND: som tocado ao abrir o menu apos a key ("" = usa o som padrao do Roblox).
+-- Exemplo: "rbxassetid://123456789"
+CFG.WELCOME_SOUND = ""
+-- Verificador de atualizacoes:
+--   CFG.SCRIPT_VERSION: versao deste arquivo.
+--   CFG.UPDATE_URL: link RAW (https) de um JSON {"version":"2.1","notes":"o que mudou","script":"https://.../Felps_Hub.lua"}
+--   CFG.SCRIPT_URL: link raw do script (usado no "Copiar comando de atualizacao" se o JSON nao trouxer "script").
+CFG.SCRIPT_VERSION = "2.0"
+CFG.UPDATE_URL = ""
+CFG.SCRIPT_URL = ""
 -- ==================================
 
 pcall(function()
-    local old = GuiParent:FindFirstChild("BHHubV3")
-    if old then old:Destroy() end
+    for _, n in ipairs({ "BHHubV3", "FelpsHub" }) do
+        local old = GuiParent:FindFirstChild(n)
+        if old then old:Destroy() end
+    end
 end)
 
 --------------------------------------------------------------------
@@ -151,7 +164,7 @@ end)
 -- UI BASE
 --------------------------------------------------------------------
 local Gui = Instance.new("ScreenGui")
-Gui.Name = "BHHubV3"
+Gui.Name = "FelpsHub"
 Gui.ResetOnSpawn = false
 Gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 Gui.DisplayOrder = 999
@@ -216,6 +229,30 @@ Connect(UserInputService.InputEnded, function(i)
     end
 end)
 
+-- ATIVIDADE (alimenta a aba Estatisticas) ---------------------------
+local Activity = { Start = os.clock(), Active = {}, Counts = {}, Log = {}, Total = 0 }
+function Activity.Note(name, text)
+    local log = Activity.Log
+    table.insert(log, 1, { os.date("%H:%M:%S"), text })
+    if #log > 40 then table.remove(log) end
+end
+function Activity.Toggle(name, on)
+    if on then
+        Activity.Active[name] = os.clock()
+        Activity.Counts[name] = (Activity.Counts[name] or 0) + 1
+        Activity.Total = Activity.Total + 1
+        Activity.Note(name, name .. " ativado")
+    else
+        Activity.Active[name] = nil
+        Activity.Note(name, name .. " desativado")
+    end
+end
+function Activity.Use(name)
+    Activity.Counts[name] = (Activity.Counts[name] or 0) + 1
+    Activity.Total = Activity.Total + 1
+    Activity.Note(name, "Usou: " .. name)
+end
+
 -- NOTIFICACOES + SONS ----------------------------------------------
 -- Toast(titulo, tipo, descricao, chave)
 --   tipo: "info" | "ok" | "off" | "warn" | "err"
@@ -253,12 +290,14 @@ do
         info = "rbxasset://sounds/button.wav",
         warn = "rbxasset://sounds/button.wav",
         err = "rbxasset://sounds/snap.mp3",
+        key = "rbxassetid://114200307727740", -- som da key validada
+        welcome = (CFG.WELCOME_SOUND ~= "" and CFG.WELCOME_SOUND) or nil,
     }
     local Sounds, Playing = {}, nil
     for k, id in pairs(SoundFiles) do
         local snd = Instance.new("Sound")
         snd.SoundId = id
-        snd.Volume = 0.25
+        snd.Volume = (k == "welcome" or k == "key") and 0.6 or 0.25
         snd.Parent = Gui
         Sounds[k] = snd
     end
@@ -267,7 +306,8 @@ do
         local now = os.clock()
         if now - (Sfx.LastSound or 0) < 0.12 then return end
         Sfx.LastSound = now
-        local snd = Sounds[kind] or Sounds.info
+        local snd = Sounds[kind]
+        if not snd then return end
         pcall(function()
             if Playing and Playing ~= snd then Playing:Stop() end
             Playing = snd
@@ -278,7 +318,7 @@ do
 
     local N = 0
     local Keyed = {}
-    Toast = function(title, kind, desc, key)
+    Toast = function(title, kind, desc, key, silent)
         if not Gui.Parent then return end
         local def = Kinds[kind] or Kinds.info
         kind = Kinds[kind] and kind or "info"
@@ -346,7 +386,7 @@ do
         prog.Size = UDim2.new(1, 0, 0, 2)
         prog.Parent = t
 
-        PlaySfx(kind)
+        if not silent then PlaySfx(kind) end
         Tween(t, 0.4, { Position = UDim2.new(0, 0, 0, 0), GroupTransparency = 0 }, Enum.EasingStyle.Back)
         Tween(prog, 2.6, { Size = UDim2.new(0, 0, 0, 2) }, Enum.EasingStyle.Linear)
         task.delay(2.7, function()
@@ -408,9 +448,18 @@ MainScale.Scale = 0.88
 MainScale.Parent = Main
 
 -- escala automatica: o menu encolhe em telas pequenas
+-- tamanho escolhido pelo usuario (Configuracoes > Tamanho do menu), salvo em arquivo
+local UserScale = 1
+pcall(function()
+    if isfile and isfile("BHHub_size.txt") then
+        local n = tonumber(readfile("BHHub_size.txt"))
+        if n then UserScale = math.clamp(n, 0.6, 1.3) end
+    end
+end)
 local function BaseScale()
     local v = (Workspace.CurrentCamera or Camera).ViewportSize
-    return math.clamp(math.min((v.X - 40) / MAIN_W, (v.Y - 40) / MAIN_H), 0.5, 1)
+    local fit = math.min((v.X - 40) / MAIN_W, (v.Y - 40) / MAIN_H)
+    return math.clamp(math.min(UserScale, fit), 0.45, 1.3)
 end
 
 -- sombra suave atras do menu (camadas translucidas)
@@ -486,7 +535,7 @@ IconStroke.Transparency = 0.3
 IconStroke.Parent = IconBtn
 OnTheme(function(c) IconStroke.Color = c end)
 
-local IconFallback = Txt(IconBtn, "BH", 15, ACCENT, Enum.TextXAlignment.Center)
+local IconFallback = Txt(IconBtn, "FH", 15, ACCENT, Enum.TextXAlignment.Center)
 IconFallback.Font = Enum.Font.GothamBlack
 IconFallback.Size = UDim2.new(1, 0, 1, 0)
 OnTheme(function(c) IconFallback.TextColor3 = c end)
@@ -502,7 +551,7 @@ Corner(IconImg, 8)
 IconBtn.MouseEnter:Connect(function() Tween(IconBtn, 0.2, { BackgroundColor3 = HOVER }) end)
 IconBtn.MouseLeave:Connect(function() Tween(IconBtn, 0.2, { BackgroundColor3 = ITEM }) end)
 
-local Logo = Txt(Side, "BH HUB", 20, Color3.new(1, 1, 1), Enum.TextXAlignment.Left)
+local Logo = Txt(Side, "FELPS HUB", 18, Color3.new(1, 1, 1), Enum.TextXAlignment.Left)
 Logo.Font = Enum.Font.GothamBlack
 Logo.Position = UDim2.new(0, 52, 0, 0)
 Logo.Size = UDim2.new(1, -56, 0, 52)
@@ -528,12 +577,12 @@ TabHolder.Position = UDim2.new(0, 8, 0, 80)
 TabHolder.Size = UDim2.new(1, -16, 1, -140)
 TabHolder.Parent = Side
 local tabLayout = Instance.new("UIListLayout")
-tabLayout.Padding = UDim.new(0, 4)
+tabLayout.Padding = UDim.new(0, 2)
 tabLayout.Parent = TabHolder
 
 local Indicator = Instance.new("Frame")
-Indicator.Size = UDim2.new(0, 3, 0, 20)
-Indicator.Position = UDim2.new(0, 0, 0, 86)
+Indicator.Size = UDim2.new(0, 3, 0, 18)
+Indicator.Position = UDim2.new(0, 0, 0, 84)
 Indicator.BackgroundColor3 = ACCENT
 Indicator.BorderSizePixel = 0
 Indicator.Parent = Side
@@ -594,55 +643,6 @@ StatsLbl.Position = UDim2.new(1, -190, 0, 0)
 StatsLbl.Size = UDim2.new(0, 140, 1, 0)
 
 local MenuOpen = false
-local IntroDone = false
-local OnIntroDone -- definido junto das paginas
-
--- tela de carregamento (so na primeira abertura)
-local function RunIntro()
-    local ov = Instance.new("CanvasGroup")
-    ov.Size = UDim2.new(1, 0, 1, 0)
-    ov.BackgroundColor3 = SIDE
-    ov.BorderSizePixel = 0
-    ov.Active = true
-    ov.ZIndex = 100
-    ov.Parent = Main
-    local lg = Txt(ov, "BH HUB", 26, Color3.new(1, 1, 1), Enum.TextXAlignment.Center)
-    lg.Font = Enum.Font.GothamBlack
-    lg.Position = UDim2.new(0, 0, 0.5, -64)
-    lg.Size = UDim2.new(1, 0, 0, 34)
-    local sp, tw = MakeSpinner(ov, 30, 3)
-    sp.AnchorPoint = Vector2.new(0.5, 0)
-    sp.Position = UDim2.new(0.5, 0, 0.5, -22)
-    local status = Txt(ov, "", 12, MUTED, Enum.TextXAlignment.Center)
-    status.Position = UDim2.new(0, 0, 0.5, 20)
-    status.Size = UDim2.new(1, 0, 0, 16)
-    local track = Instance.new("Frame")
-    track.AnchorPoint = Vector2.new(0.5, 0)
-    track.Position = UDim2.new(0.5, 0, 0.5, 46)
-    track.Size = UDim2.new(0, 220, 0, 4)
-    track.BackgroundColor3 = OFF
-    track.BorderSizePixel = 0
-    track.Parent = ov
-    Corner(track, 2)
-    local fill = Instance.new("Frame")
-    fill.Size = UDim2.new(0, 0, 1, 0)
-    fill.BackgroundColor3 = ACCENT
-    fill.BorderSizePixel = 0
-    fill.Parent = track
-    Corner(fill, 2)
-    local steps = { "Carregando modulos...", "Lendo inventario...", "Aplicando tema...", "Pronto!" }
-    for i, s in ipairs(steps) do
-        if not ov.Parent then return end
-        status.Text = s
-        Tween(fill, 0.22, { Size = UDim2.new(i / #steps, 0, 1, 0) })
-        task.wait(0.24)
-    end
-    tw:Cancel()
-    Tween(ov, 0.4, { GroupTransparency = 1 })
-    task.delay(0.42, function() ov:Destroy() end)
-    if OnIntroDone then OnIntroDone() end
-end
-
 local function SetMenu(v)
     MenuOpen = v
     if v then
@@ -652,10 +652,6 @@ local function SetMenu(v)
         Tween(Shadow, 0.5, { GroupTransparency = 0 })
         Tween(MainScale, 0.45, { Scale = BaseScale() }, Enum.EasingStyle.Back)
         if BlurOn then Tween(Blur, 0.3, { Size = 12 }) end
-        if not IntroDone then
-            IntroDone = true
-            task.spawn(RunIntro)
-        end
     else
         Tween(Main, 0.2, { GroupTransparency = 1 })
         Tween(Shadow, 0.2, { GroupTransparency = 1 })
@@ -711,13 +707,8 @@ local function AnimatePage(scroll)
     end
 end
 
-OnIntroDone = function()
-    local h = Current and Pages[Current]
-    local sc = h and h:FindFirstChildWhichIsA("ScrollingFrame")
-    if sc then AnimatePage(sc) end
-end
-
-local OnInvShown -- definido na aba Inventario
+local OnInvShown, OnStatsShown -- definidos nas abas Inventario / Estatisticas
+local CheckUpdateAuto -- definido na aba Ajuda
 local TabChips = {}
 
 local function ShowPage(name, instant)
@@ -764,13 +755,14 @@ local function ShowPage(name, instant)
             Tween(chip.Label, 0.25, { TextColor3 = sel and OnAccent(ACCENT) or MUTED })
             if sel then
                 chip.Frame.Size = UDim2.new(0, 14, 0, 14)
-                Tween(chip.Frame, 0.4, { Size = UDim2.new(0, 22, 0, 22) }, Enum.EasingStyle.Back)
+                Tween(chip.Frame, 0.4, { Size = UDim2.new(0, 20, 0, 20) }, Enum.EasingStyle.Back)
             end
         end
     end
     if name == "Inventario" and OnInvShown then task.spawn(OnInvShown) end
+    if name == "Estatisticas" and OnStatsShown then task.spawn(OnStatsShown) end
     if not instant then Toast("Aba " .. name, "info", "Abrindo " .. name, "tab") end
-    Tween(Indicator, 0.35, { Position = UDim2.new(0, 0, 0, 80 + (TabIndex[name] - 1) * 36 + 6) }, Enum.EasingStyle.Back)
+    Tween(Indicator, 0.35, { Position = UDim2.new(0, 0, 0, 80 + (TabIndex[name] - 1) * 28 + 4) }, Enum.EasingStyle.Back)
 
     TitleLbl.Text = name
     TitleLbl.TextTransparency = 1
@@ -791,7 +783,7 @@ local function AddTab(name)
     TabIndex[name] = TabCount
 
     local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, 0, 0, 32)
+    b.Size = UDim2.new(1, 0, 0, 26)
     b.BackgroundColor3 = SIDE
     b.BorderSizePixel = 0
     b.Text = name
@@ -810,7 +802,7 @@ local function AddTab(name)
     local chipF = Instance.new("Frame")
     chipF.AnchorPoint = Vector2.new(0.5, 0.5)
     chipF.Position = UDim2.new(0, -21, 0.5, 0)
-    chipF.Size = UDim2.new(0, 22, 0, 22)
+    chipF.Size = UDim2.new(0, 20, 0, 20)
     chipF.BackgroundColor3 = OFF
     chipF.BorderSizePixel = 0
     chipF.Parent = b
@@ -917,6 +909,9 @@ local function Section(page, text)
     OnTheme(function(c) l.TextColor3 = c end)
 end
 
+-- registro dos controles (usado para salvar/carregar configuracoes)
+local Reg = { T = {}, S = {}, C = {}, K = {} }
+
 local function AddToggle(page, text, default, cb)
     local w = NewItem(page, 32)
     local f = Instance.new("TextButton")
@@ -953,16 +948,29 @@ local function AddToggle(page, text, default, cb)
     end)
     f.MouseEnter:Connect(function() Tween(l, 0.15, { Position = UDim2.new(0, 18, 0, 0) }) end)
     f.MouseLeave:Connect(function() Tween(l, 0.15, { Position = UDim2.new(0, 12, 0, 0) }) end)
-    f.MouseButton1Click:Connect(function()
-        state = not state
+    local function setState(v, silent)
+        state = v
         Tween(box, 0.2, { BackgroundColor3 = state and ACCENT or OFF })
         Tween(dot, 0.25, { Size = state and UDim2.new(0, 8, 0, 8) or UDim2.new(0, 0, 0, 0) }, Enum.EasingStyle.Back)
         Tween(l, 0.2, { TextColor3 = state and Color3.new(1, 1, 1) or TEXT })
         cb(state)
         Changed()
-        Toast(text, state and "ok" or "off", state and "Opcao ativada" or "Opcao desativada", "tg" .. text)
-    end)
-    if default then cb(true) end
+        Activity.Toggle(text, state)
+        if not silent then
+            Toast(text, state and "ok" or "off", state and "Opcao ativada" or "Opcao desativada", "tg" .. text)
+        end
+    end
+    f.MouseButton1Click:Connect(function() setState(not state) end)
+    Reg.T[text] = {
+        Get = function() return state end,
+        Set = function(v) if v ~= state then setState(v, true) end end,
+    }
+    if default then
+        cb(true)
+        if text ~= "Sons das notificacoes" and text ~= "Mostrar FOV" and text ~= "Checar parede" then
+            Activity.Toggle(text, true)
+        end
+    end
 end
 
 local function AddSlider(page, text, min, max, default, cb, step)
@@ -1004,14 +1012,21 @@ local function AddSlider(page, text, min, max, default, cb, step)
     Corner(knob, 6)
     OnTheme(function(c) fill.BackgroundColor3 = c end)
 
-    local function setFromX(x)
-        local rel = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X * MainScale.Scale, 1), 0, 1)
-        local val = min + (max - min) * rel
+    local cur = default
+    local function setVal(val)
         val = math.clamp(math.floor(val / step + 0.5) * step, min, max)
+        cur = val
         Tween(fill, 0.08, { Size = UDim2.new((val - min) / (max - min), 0, 1, 0) }, Enum.EasingStyle.Linear)
         v.Text = tostring(math.floor(val * 100 + 0.5) / 100)
         cb(val)
         Changed()
+    end
+    local function setFromX(x)
+        local rel = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X * MainScale.Scale, 1), 0, 1)
+        setVal(min + (max - min) * rel)
+    end
+    if not string.find(text, "Tamanho do menu", 1, true) then
+        Reg.S[text] = { Get = function() return cur end, Set = setVal }
     end
     bar.InputBegan:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
@@ -1046,6 +1061,7 @@ local function AddButton(page, text, cb)
     b.MouseButton1Up:Connect(function() Tween(b, 0.12, { TextSize = 14 }, Enum.EasingStyle.Back) end)
     b.MouseButton1Click:Connect(function()
         cb(b)
+        if text ~= "" then Activity.Use(text) end
         -- aviso generico, se o proprio botao nao mostrou nenhum
         if text ~= "" then
             local t0 = os.clock()
@@ -1069,6 +1085,18 @@ local function AddCycle(page, text, options, default, cb)
         Changed()
         Toast(text, "info", tostring(options[idx]), "cy" .. text)
     end)
+    Reg.C[text] = {
+        Get = function() return options[idx] end,
+        Set = function(v)
+            local n = table.find(options, v)
+            if n then
+                idx = n
+                b.Text = text .. ": " .. tostring(options[idx])
+                cb(options[idx])
+                Changed()
+            end
+        end,
+    }
 end
 
 local ColorPresets = {
@@ -1107,6 +1135,20 @@ local function AddColor(page, text, key)
         end)
         Changed()
     end)
+    Reg.K[key] = {
+        Get = function()
+            local c = S[key]
+            return { math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5) }
+        end,
+        Set = function(t)
+            if type(t) ~= "table" or #t < 3 then return end
+            S[key] = Color3.fromRGB(t[1], t[2], t[3])
+            i = 0
+            for n, c in ipairs(ColorPresets) do if c == S[key] then i = n end end
+            Tween(sw, 0.25, { BackgroundColor3 = S[key] })
+            Changed()
+        end,
+    }
 end
 
 --------------------------------------------------------------------
@@ -1433,6 +1475,8 @@ local PHitbox = AddTab("Hitbox")
 local PExploits = AddTab("Exploits")
 local PVeiculos = AddTab("Veiculos")
 local PInv = AddTab("Inventario")
+local PStats = AddTab("Estatisticas")
+local PHelp = AddTab("Ajuda")
 local PConfig = AddTab("Configuracoes")
 
 -- caches (sem varrer o mapa toda hora)
@@ -1490,7 +1534,7 @@ AddSlider(PJogador, "Valor da velocidade", 16, 200, 40, function(v) S.SpeedValue
 AddToggle(PJogador, "Pulo infinito", false, function(v) S.InfJump = v end)
 AddToggle(PJogador, "NoClip", false, function(v) S.NoClip = v end)
 
-Section(PJogador, "Teleporte para jogadores")
+Section(PJogador, "Jogador alvo")
 local selBtn
 selBtn = AddButton(PJogador, "Jogador: (clique para trocar)", function()
     local list = {}
@@ -1506,6 +1550,7 @@ selBtn = AddButton(PJogador, "Jogador: (clique para trocar)", function()
     SelectedPlayer = list[cur % #list + 1]
     selBtn.Text = "Jogador: " .. SelectedPlayer.Name
 end)
+Section(PJogador, "Teleporte")
 AddButton(PJogador, "Teleportar para o jogador", function()
     local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
     local t = SelectedPlayer and SelectedPlayer.Character and SelectedPlayer.Character:FindFirstChild("HumanoidRootPart")
@@ -1535,8 +1580,105 @@ AddButton(PJogador, "Teleportar para o mais proximo", function()
     end
 end)
 
+-- SPECTAR -----------------------------------------------------------
+local Spec = {}
+Section(PJogador, "Spectar jogador")
+do
+    local conns = {}
+    local function Bind()
+        local t = Spec.Target
+        local hum = t and t.Character and t.Character:FindFirstChildOfClass("Humanoid")
+        local cam = Workspace.CurrentCamera
+        if hum and cam then cam.CameraSubject = hum end
+    end
+    function Spec.Stop(quiet)
+        for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+        conns = {}
+        local was = Spec.Target
+        Spec.Target = nil
+        local cam = Workspace.CurrentCamera
+        local h = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+        if cam and h then cam.CameraSubject = h end
+        if was and not quiet then Toast("Spectar parado", "off", "Camera de volta em voce", "spec") end
+    end
+    local function Start(p)
+        Spec.Stop(true)
+        Spec.Target = p
+        Bind()
+        conns[#conns + 1] = p.CharacterAdded:Connect(function() task.wait(0.4) if Spec.Target == p then Bind() end end)
+        conns[#conns + 1] = LP.CharacterAdded:Connect(function() task.wait(0.6) if Spec.Target == p then Bind() end end)
+        conns[#conns + 1] = Players.PlayerRemoving:Connect(function(q)
+            if q == p then
+                Spec.Stop(true)
+                Toast("Jogador saiu", "warn", p.Name .. " saiu do servidor", "spec")
+            end
+        end)
+        SelectedPlayer = p
+        selBtn.Text = "Jogador: " .. p.Name
+        Toast("Spectando", "ok", p.Name, "spec")
+    end
+    AddButton(PJogador, "Spectar jogador selecionado", function()
+        if not SelectedPlayer or SelectedPlayer.Parent ~= Players then
+            return Toast("Selecione um jogador", "warn", "Use o botao Jogador acima", "spec")
+        end
+        Start(SelectedPlayer)
+    end)
+    AddButton(PJogador, "Spectar proximo jogador", function()
+        local list = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP then list[#list + 1] = p end
+        end
+        if #list == 0 then return Toast("Ninguem no servidor", "warn", "Nao ha ninguem para spectar", "spec") end
+        local cur = table.find(list, Spec.Target) or 0
+        Start(list[cur % #list + 1])
+    end)
+    AddButton(PJogador, "Parar de spectar", function()
+        if not Spec.Target then return Toast("Nada para parar", "warn", "Voce nao esta spectando", "spec") end
+        Spec.Stop(false)
+    end)
+end
+
+-- FLING -------------------------------------------------------------
+-- Ao encostar em alguem, o jogador e arremessado. Alterna a velocidade do seu
+-- personagem entre um valor enorme (replicado ao servidor) e o valor real (localmente),
+-- entao voce quase nao sente. Desligue depois de usar.
+do
+    local conn, busy
+    local power = 8000
+    local function root() return LP.Character and LP.Character:FindFirstChild("HumanoidRootPart") end
+    function Spec.FlingStop()
+        if conn then conn:Disconnect() conn = nil end
+        busy = false
+        local r = root()
+        if r then
+            r.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+            r.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+        end
+    end
+    local function start()
+        if conn then return end
+        conn = RunService.Heartbeat:Connect(function()
+            if busy then return end
+            local r = root()
+            if not r then return end
+            busy = true
+            local vel = r.AssemblyLinearVelocity
+            r.AssemblyLinearVelocity = Vector3.new((math.random() - 0.5) * power, power, (math.random() - 0.5) * power)
+            RunService.RenderStepped:Wait()
+            local r2 = root()
+            if r2 then r2.AssemblyLinearVelocity = vel end
+            busy = false
+        end)
+    end
+    Section(PJogador, "Fling")
+    AddToggle(PJogador, "Fling (jogadores voam ao me tocar)", false, function(v)
+        if v then start() else Spec.FlingStop() end
+    end)
+    AddSlider(PJogador, "Forca do fling", 1000, 30000, 8000, function(v) power = v end, 1000)
+end
+
 -- VISUAIS -----------------------------------------------------------
-Section(PVisuais, "Funcoes")
+Section(PVisuais, "ESP de jogadores")
 AddToggle(PVisuais, "ESP Jogadores", false, function(v) S.ESP = v end)
 AddToggle(PVisuais, "Box", false, function(v) S.Box = v end)
 AddToggle(PVisuais, "Barra de Vida", false, function(v) S.Health = v end)
@@ -1546,8 +1688,9 @@ AddToggle(PVisuais, "Distancia", false, function(v) S.Distance = v end)
 AddToggle(PVisuais, "Arma", false, function(v) S.Weapon = v end)
 AddToggle(PVisuais, "Time", false, function(v) S.Team = v end)
 AddToggle(PVisuais, "Tracer", false, function(v) S.Tracer = v end)
-AddToggle(PVisuais, "Ignorar Meu Time (Team Check)", false, function(v) S.TeamCheck = v end)
 AddToggle(PVisuais, "Chams", false, function(v) S.Chams = v end)
+Section(PVisuais, "Filtros")
+AddToggle(PVisuais, "Ignorar Meu Time (Team Check)", false, function(v) S.TeamCheck = v end)
 AddSlider(PVisuais, "Distancia maxima", 100, 5000, 1500, function(v) S.MaxDist = v end, 50)
 Section(PVisuais, "Cores (clique para trocar)")
 AddColor(PVisuais, "Cor do ESP", "ColorESP")
@@ -1568,6 +1711,7 @@ AddToggle(PAimbot, "Aimbot", false, function(v) S.Aimbot = v end)
 AddToggle(PAimbot, "Mostrar FOV", true, function(v) S.ShowFOV = v end)
 AddToggle(PAimbot, "Checar parede", true, function(v) S.AimWall = v end)
 AddToggle(PAimbot, "Ignorar meu time", false, function(v) S.AimTeam = v end)
+Section(PAimbot, "Ajustes da mira")
 AddSlider(PAimbot, "FOV", 30, 600, 150, function(v) S.AimFOV = v end, 5)
 AddSlider(PAimbot, "Suavidade (menor = mais suave)", 0.05, 1, 0.25, function(v) S.AimSmooth = v end, 0.05)
 AddCycle(PAimbot, "Alvo", { "Head", "UpperTorso", "HumanoidRootPart" }, "Head", function(v) S.AimPart = v end)
@@ -1647,6 +1791,7 @@ end)
 -- proprio item (Quantity/Amount/Count..., Category/Type..., ToolTip/Description).
 local invConns = {}
 do
+local function build()
 local InvHolder = PInv.Parent
 PInv.Visible = false
 
@@ -2254,7 +2399,368 @@ task.spawn(function()
     end
 end)
 
+end
+build()
 end -- fim do bloco do inventario
+
+-- ESTATISTICAS ------------------------------------------------------
+-- Atividade da sua sessao: jogo, conta, opcoes ligadas agora, mais usadas e historico.
+do
+  local function build()
+    local MarketplaceService = game:GetService("MarketplaceService")
+
+    local function Card(h)
+        local w = NewItem(PStats, h)
+        local f = Instance.new("Frame")
+        f.Size = UDim2.new(1, 0, 1, 0)
+        f.BackgroundColor3 = ITEM
+        f.BorderSizePixel = 0
+        f.Parent = w
+        Corner(f, 9)
+        local st = Instance.new("UIStroke")
+        st.Color = STROKE
+        st.Transparency = 0.35
+        st.Parent = f
+        return f, w
+    end
+    local function Fmt(sec)
+        sec = math.floor(sec)
+        local h, m, sc = math.floor(sec / 3600), math.floor(sec % 3600 / 60), sec % 60
+        if h > 0 then return string.format("%dh %02dm %02ds", h, m, sc) end
+        return string.format("%02dm %02ds", m, sc)
+    end
+    local function Label(parent, text, size, color, x, y, w, h, bold)
+        local l = Txt(parent, text, size, color)
+        l.Position = UDim2.new(0, x, 0, y)
+        l.Size = UDim2.new(1, -x - 8, 0, h)
+        if w then l.Size = UDim2.new(0, w, 0, h) end
+        if bold then l.Font = Enum.Font.GothamBold end
+        l.TextTruncate = Enum.TextTruncate.AtEnd
+        return l
+    end
+
+    -- jogo
+    Section(PStats, "Jogo")
+    local gc = Card(88)
+    local gIcon = Instance.new("ImageLabel")
+    gIcon.BackgroundColor3 = OFF
+    gIcon.BorderSizePixel = 0
+    gIcon.Position = UDim2.new(0, 10, 0, 10)
+    gIcon.Size = UDim2.new(0, 68, 0, 68)
+    gIcon.ScaleType = Enum.ScaleType.Crop
+    gIcon.Parent = gc
+    Corner(gIcon, 10)
+    if game.GameId and game.GameId ~= 0 then
+        gIcon.Image = "rbxthumb://type=GameIcon&id=" .. game.GameId .. "&w=150&h=150"
+    end
+    local gName = Label(gc, game.Name, 15, Color3.new(1, 1, 1), 90, 10, nil, 20, true)
+    local gInfo = Label(gc, "", 12, MUTED, 90, 34, nil, 16)
+    local gInfo2 = Label(gc, "PlaceId: " .. game.PlaceId, 11, MUTED, 90, 52, nil, 16)
+    local gInfo3 = Label(gc, "", 11, MUTED, 90, 66, nil, 14)
+    task.spawn(function()
+        local ok, info = pcall(function() return MarketplaceService:GetProductInfo(game.PlaceId) end)
+        if ok and info and info.Name then gName.Text = info.Name end
+    end)
+
+    -- jogador
+    Section(PStats, "Voce")
+    local pc = Card(76)
+    local pAv = Instance.new("ImageLabel")
+    pAv.BackgroundColor3 = OFF
+    pAv.BorderSizePixel = 0
+    pAv.Position = UDim2.new(0, 10, 0, 10)
+    pAv.Size = UDim2.new(0, 56, 0, 56)
+    pAv.Parent = pc
+    Corner(pAv, 28)
+    Label(pc, LP.DisplayName, 15, Color3.new(1, 1, 1), 78, 12, nil, 20, true)
+    Label(pc, "@" .. LP.Name, 12, MUTED, 78, 33, nil, 16)
+    Label(pc, "Conta com " .. LP.AccountAge .. " dias | ID " .. LP.UserId, 11, MUTED, 78, 52, nil, 14)
+
+    -- numeros
+    Section(PStats, "Sessao")
+    local nc = Card(58)
+    local vals = {}
+    for i, name in ipairs({ "TEMPO", "FPS / PING", "OPCOES ON", "ATIVACOES" }) do
+        local box = Instance.new("Frame")
+        box.BackgroundTransparency = 1
+        box.Position = UDim2.new((i - 1) / 4, 0, 0, 0)
+        box.Size = UDim2.new(0.25, 0, 1, 0)
+        box.Parent = nc
+        local t = Txt(box, name, 10, MUTED, Enum.TextXAlignment.Center)
+        t.Position = UDim2.new(0, 0, 0, 10)
+        t.Size = UDim2.new(1, 0, 0, 14)
+        local v = Txt(box, "-", 14, Color3.new(1, 1, 1), Enum.TextXAlignment.Center)
+        v.Font = Enum.Font.GothamBold
+        v.Position = UDim2.new(0, 0, 0, 28)
+        v.Size = UDim2.new(1, 0, 0, 20)
+        v.TextTruncate = Enum.TextTruncate.AtEnd
+        vals[i] = v
+    end
+
+    -- listas dinamicas
+    Section(PStats, "Opcoes ativas agora")
+    local ac, aw = Card(44)
+    local aLbl = Label(ac, "", 12, TEXT, 12, 8, nil, 20)
+    aLbl.TextWrapped = true
+    aLbl.TextTruncate = Enum.TextTruncate.None
+    aLbl.TextYAlignment = Enum.TextYAlignment.Top
+    aLbl.Size = UDim2.new(1, -24, 1, -16)
+
+    Section(PStats, "Mais usadas")
+    local uc, uw = Card(44)
+    local uLbl = Label(uc, "", 12, TEXT, 12, 8, nil, 20)
+    uLbl.TextWrapped = true
+    uLbl.TextTruncate = Enum.TextTruncate.None
+    uLbl.TextYAlignment = Enum.TextYAlignment.Top
+    uLbl.Size = UDim2.new(1, -24, 1, -16)
+
+    Section(PStats, "Atividade recente")
+    local lc, lw = Card(44)
+    local lLbl = Label(lc, "", 12, TEXT, 12, 8, nil, 20)
+    lLbl.TextWrapped = true
+    lLbl.TextTruncate = Enum.TextTruncate.None
+    lLbl.TextYAlignment = Enum.TextYAlignment.Top
+    lLbl.Size = UDim2.new(1, -24, 1, -16)
+
+    local function SetList(lbl, wrap, lines, empty)
+        local txt = #lines > 0 and table.concat(lines, "\n") or empty
+        if lbl.Text ~= txt then
+            lbl.Text = txt
+            local n = math.max(#lines, 1)
+            wrap.Size = UDim2.new(1, -8, 0, 20 + n * 16)
+        end
+    end
+
+    local function Refresh()
+        local now = os.clock()
+        gInfo.Text = #Players:GetPlayers() .. "/" .. Players.MaxPlayers .. " jogadores no servidor"
+        gInfo3.Text = "Servidor: " .. string.sub(tostring(game.JobId), 1, 8)
+        if Avatar.Image ~= "" and pAv.Image ~= Avatar.Image then pAv.Image = Avatar.Image end
+
+        local active, nActive = {}, 0
+        for name, t0 in pairs(Activity.Active) do
+            nActive = nActive + 1
+            active[#active + 1] = { name, now - t0 }
+        end
+        table.sort(active, function(a, b) return a[2] > b[2] end)
+        local lines = {}
+        for i = 1, math.min(#active, 12) do
+            lines[i] = active[i][1] .. "  -  " .. Fmt(active[i][2])
+        end
+        SetList(aLbl, aw, lines, "Nenhuma opcao ativada ainda")
+
+        local used = {}
+        for name, c in pairs(Activity.Counts) do used[#used + 1] = { name, c } end
+        table.sort(used, function(a, b) return a[2] > b[2] end)
+        local ul = {}
+        for i = 1, math.min(#used, 6) do ul[i] = used[i][1] .. "  -  " .. used[i][2] .. "x" end
+        SetList(uLbl, uw, ul, "Ainda sem uso registrado")
+
+        local ll = {}
+        for i = 1, math.min(#Activity.Log, 10) do
+            ll[i] = "[" .. Activity.Log[i][1] .. "] " .. Activity.Log[i][2]
+        end
+        SetList(lLbl, lw, ll, "Sem atividade ainda")
+
+        vals[1].Text = Fmt(now - Activity.Start)
+        vals[2].Text = (StatsLbl.Text:gsub(" FPS | ", " / "))
+        vals[3].Text = tostring(nActive)
+        vals[4].Text = tostring(Activity.Total)
+    end
+
+    OnStatsShown = Refresh
+    task.spawn(function()
+        while Gui.Parent do
+            task.wait(1)
+            if Current == "Estatisticas" and MenuOpen then pcall(Refresh) end
+        end
+    end)
+  end
+  build()
+end
+
+-- AJUDA + ATUALIZACOES ----------------------------------------------
+do
+  local function build()
+    local HttpService = game:GetService("HttpService")
+    local faqs = {}
+
+    -- busca
+    Section(PHelp, "Central de ajuda")
+    local sw = NewItem(PHelp, 30)
+    local sf = Instance.new("Frame")
+    sf.Size = UDim2.new(1, 0, 1, 0)
+    sf.BackgroundColor3 = ITEM
+    sf.BorderSizePixel = 0
+    sf.Parent = sw
+    Style(sf, false)
+    local sb = Instance.new("TextBox")
+    sb.BackgroundTransparency = 1
+    sb.Position = UDim2.new(0, 12, 0, 0)
+    sb.Size = UDim2.new(1, -24, 1, 0)
+    sb.Text = ""
+    sb.PlaceholderText = "Pesquisar na ajuda..."
+    sb.PlaceholderColor3 = MUTED
+    sb.TextColor3 = TEXT
+    sb.Font = Enum.Font.Gotham
+    sb.TextSize = 13
+    sb.TextXAlignment = Enum.TextXAlignment.Left
+    sb.ClearTextOnFocus = false
+    sb.Parent = sf
+    sb:GetPropertyChangedSignal("Text"):Connect(function()
+        local q = string.lower(sb.Text)
+        for _, f in ipairs(faqs) do
+            f.Wrap.Visible = q == "" or string.find(f.Hay, q, 1, true) ~= nil
+        end
+    end)
+
+    local function Faq(title, body)
+        local w = NewItem(PHelp, 36)
+        local f = Instance.new("Frame")
+        f.Size = UDim2.new(1, 0, 1, 0)
+        f.BackgroundColor3 = ITEM
+        f.BorderSizePixel = 0
+        f.ClipsDescendants = true
+        f.Parent = w
+        Style(f, false)
+        local hdr = Instance.new("TextButton")
+        hdr.BackgroundTransparency = 1
+        hdr.Size = UDim2.new(1, 0, 0, 36)
+        hdr.Text = ""
+        hdr.Parent = f
+        local tl = Txt(hdr, title, 13, TEXT)
+        tl.Position = UDim2.new(0, 12, 0, 0)
+        tl.Size = UDim2.new(1, -44, 1, 0)
+        local ar = Txt(hdr, "+", 18, ACCENT, Enum.TextXAlignment.Center)
+        ar.Font = Enum.Font.GothamBold
+        ar.Position = UDim2.new(1, -30, 0, 0)
+        ar.Size = UDim2.new(0, 20, 1, 0)
+        OnTheme(function(c) ar.TextColor3 = c end)
+        local bl = Txt(f, body, 12, MUTED)
+        bl.Position = UDim2.new(0, 12, 0, 40)
+        bl.Size = UDim2.new(1, -24, 0, 0)
+        bl.AutomaticSize = Enum.AutomaticSize.Y
+        bl.TextWrapped = true
+        bl.TextYAlignment = Enum.TextYAlignment.Top
+        local open = false
+        hdr.MouseButton1Click:Connect(function()
+            open = not open
+            local bodyH = bl.AbsoluteSize.Y / math.max(MainScale.Scale, 0.1)
+            Tween(w, 0.3, { Size = UDim2.new(1, -8, 0, open and (40 + bodyH + 12) or 36) })
+            ar.Text = open and "-" or "+"
+            Tween(tl, 0.2, { TextColor3 = open and Color3.new(1, 1, 1) or TEXT })
+        end)
+        faqs[#faqs + 1] = { Wrap = w, Hay = string.lower(title .. " " .. body) }
+    end
+
+    Faq("Como abro e fecho o menu?", "Use a tecla do menu (padrao: Alt esquerdo) ou o X no canto. Para trocar a tecla, va em Configuracoes > Tecla do menu, clique no botao e aperte a nova tecla. Ela fica salva.")
+    Faq("Qual e a key e onde digito?", "A key aparece na primeira tela. Digite-a e aperte Enter ou Verificar. Se estiver certa, o banner gira e o menu abre.")
+    Faq("Como usar o Aimbot?", "Na aba Aimbot ligue 'Aimbot' e segure o botao direito do mouse. O circulo de FOV segue o seu mouse e so aparece com o aimbot ligado. Ajuste FOV, suavidade e o alvo (cabeca, torso ou raiz). 'Checar parede' ignora quem esta atras de paredes.")
+    Faq("Como funciona o ESP?", "Em Visuais ligue 'ESP Jogadores' primeiro e depois Box, Nome, Vida, etc. O preview a direita mostra a sua propria skin com o ESP. A 'Distancia maxima' limita ate onde o ESP desenha. Se ficar pesado, desligue o Skeleton.")
+    Faq("Teleporte e spectar jogadores", "Na aba Jogador clique em 'Jogador' para escolher alguem da lista. Depois use 'Teleportar para o jogador' ou 'Spectar jogador selecionado'. 'Parar de spectar' devolve a camera para voce.")
+    Faq("O que e o Fling?", "Com 'Fling' ligado, quem encostar em voce e arremessado. Ajuste a forca no slider. Desligue depois de usar, pois mexe na fisica do seu personagem.")
+    Faq("Como funciona o Inventario?", "A aba Inventario lista as ferramentas da sua mochila e as equipadas, com icone, quantidade, descricao, busca e categorias. Clique em um item para ver os detalhes e use Equipar/Guardar, Usar ou Copiar nome. Itens que o jogo guarda em sistemas proprios podem nao aparecer.")
+    Faq("Como salvo minhas configuracoes?", "Em Configuracoes use 'Salvar configuracoes do menu'. Para aplicar sozinho ao entrar, ligue 'Carregar config ao entrar'. Tema, tecla e tamanho do menu ja sao salvos automaticamente.")
+    Faq("O que mostra a aba Estatisticas?", "O jogo em que voce esta (com icone), seus dados, o tempo de sessao, as opcoes ativas agora com o tempo de cada uma, as mais usadas e o historico recente. Os dados valem para a sessao atual.")
+    Faq("O menu ficou grande ou pequeno demais", "Em Configuracoes use o slider 'Tamanho do menu (%)'. O novo tamanho e aplicado ao soltar o slider e fica salvo.")
+    Faq("Historico de versoes", "v2.0 - Lancamento: menu renovado, notificacoes com som, banner, inventario, estatisticas, spectar, fling, salvar configuracoes, central de ajuda e verificador de atualizacoes. As proximas serao v2.1, v2.2 e assim por diante.")
+    Faq("Problemas comuns", "Banner nao aparece: seu executor precisa de writefile e getcustomasset. Sem som: confira 'Sons das notificacoes' em Configuracoes. Lag: desligue Skeleton e reduza a distancia do ESP. Menu sumiu: aperte a tecla do menu.")
+
+    -- atualizacoes
+    Section(PHelp, "Atualizacoes")
+    local uc = NewItem(PHelp, 84)
+    local ucf = Instance.new("Frame")
+    ucf.Size = UDim2.new(1, 0, 1, 0)
+    ucf.BackgroundColor3 = ITEM
+    ucf.BorderSizePixel = 0
+    ucf.Parent = uc
+    Corner(ucf, 8)
+    local ust = Instance.new("UIStroke")
+    ust.Color = STROKE
+    ust.Transparency = 0.35
+    ust.Parent = ucf
+    local ul = Txt(ucf, "", 12, TEXT)
+    ul.Position = UDim2.new(0, 12, 0, 8)
+    ul.Size = UDim2.new(1, -24, 1, -16)
+    ul.TextWrapped = true
+    ul.TextYAlignment = Enum.TextYAlignment.Top
+
+    local Latest, Checked = nil, "nunca"
+    local function Paint(extra)
+        ul.Text = "Versao instalada: v" .. CFG.SCRIPT_VERSION
+            .. "\nUltima versao: " .. (Latest and ("v" .. Latest.version) or "--")
+            .. "\nVerificado: " .. Checked
+            .. (extra and ("\n" .. extra) or "")
+    end
+    Paint()
+
+    local function Parse(v)
+        local t = {}
+        for n in string.gmatch(tostring(v), "%d+") do t[#t + 1] = tonumber(n) end
+        return t
+    end
+    local function Newer(a, b)
+        local x, y = Parse(a), Parse(b)
+        for i = 1, math.max(#x, #y) do
+            local p, q = x[i] or 0, y[i] or 0
+            if p ~= q then return p > q end
+        end
+        return false
+    end
+
+    local checking = false
+    local function Check(silent)
+        if checking then return end
+        if CFG.UPDATE_URL == "" or not string.match(CFG.UPDATE_URL, "^https://") then
+            if not silent then
+                Toast("Sem link de atualizacao", "warn", "Defina CFG.UPDATE_URL no topo do script", "upd")
+                Paint("Defina CFG.UPDATE_URL no topo do script para ativar.")
+            end
+            return
+        end
+        checking = true
+        task.spawn(function()
+            local ok, txt = pcall(function() return game:HttpGet(CFG.UPDATE_URL) end)
+            checking = false
+            if not ok or not txt or txt == "" then
+                if not silent then Toast("Falha ao verificar", "err", "Nao consegui acessar o servidor", "upd") end
+                return
+            end
+            local okj, data = pcall(function() return HttpService:JSONDecode(txt) end)
+            if not okj or type(data) ~= "table" or not data.version then
+                data = { version = string.match(txt, "[%d%.]+") }
+            end
+            if not data.version then
+                if not silent then Toast("Resposta invalida", "err", "O arquivo de versao esta fora do formato", "upd") end
+                return
+            end
+            Latest = data
+            Checked = os.date("%H:%M:%S")
+            if Newer(data.version, CFG.SCRIPT_VERSION) then
+                Paint("ATUALIZACAO DISPONIVEL" .. (data.notes and (": " .. data.notes) or ""))
+                Toast("Atualizacao disponivel", "warn", "v" .. data.version .. " (voce esta na v" .. CFG.SCRIPT_VERSION .. ")", "upd")
+            else
+                Paint("Voce esta na versao mais recente.")
+                if not silent then Toast("Tudo atualizado", "ok", "Versao v" .. CFG.SCRIPT_VERSION, "upd") end
+            end
+        end)
+    end
+
+    AddButton(PHelp, "Verificar atualizacoes agora", function() Check(false) end)
+    AddButton(PHelp, "Copiar comando de atualizacao", function()
+        local url = (Latest and Latest.script) or CFG.SCRIPT_URL
+        if not url or url == "" then
+            return Toast("Sem link do script", "warn", "Defina CFG.SCRIPT_URL no topo do script", "upd")
+        end
+        local ok = pcall(function() setclipboard('loadstring(game:HttpGet("' .. url .. '"))()') end)
+        Toast(ok and "Comando copiado" or "Sem setclipboard", ok and "ok" or "warn", ok and "Cole no executor para atualizar" or nil, "upd")
+    end)
+    local autoCheck = true
+    AddToggle(PHelp, "Verificar atualizacao ao abrir", true, function(v) autoCheck = v end)
+    CheckUpdateAuto = function() if autoCheck then Check(true) end end
+  end
+  build()
+end
 
 -- CONFIG ------------------------------------------------------------
 local Unload
@@ -2269,13 +2775,33 @@ AddCycle(PConfig, "Cor do tema", ThemeNames, CurrentTheme, function(name)
         end
     end
 end)
+-- tamanho do menu: aplicado ao soltar o slider (evita o menu "fugir" do mouse)
+do
+    local pending
+    AddSlider(PConfig, "Tamanho do menu (%)", 60, 130, math.floor(UserScale * 100 + 0.5), function(v)
+        pending = v / 100
+    end, 5)
+    Connect(UserInputService.InputEnded, function(i)
+        if pending and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
+            UserScale = pending
+            pending = nil
+            pcall(writefile, "BHHub_size.txt", tostring(UserScale))
+            if MenuOpen then Tween(MainScale, 0.3, { Scale = BaseScale() }, Enum.EasingStyle.Back) end
+            Toast("Tamanho do menu", "info", math.floor(UserScale * 100 + 0.5) .. "%", "size")
+        end
+    end)
+end
+AddToggle(PConfig, "Desfocar o jogo com o menu aberto", false, function(v)
+    BlurOn = v
+    if MenuOpen then Tween(Blur, 0.3, { Size = v and 12 or 0 }) end
+end)
 
 -- imagem fixa do menu (controlada SO pelo dono) ------------------------
--- Nao existe campo para o usuario trocar a imagem. Ela vem do arquivo remoto BRAND_URL,
+-- Nao existe campo para o usuario trocar a imagem. Ela vem do arquivo remoto CFG.BRAND_URL,
 -- que so o dono edita. O ultimo valor valido fica em cache (BHHub_brand.txt) para
 -- funcionar offline e permanecer ate o dono trocar o arquivo remoto.
 local function IsOwner()
-    for _, id in ipairs(OWNER_IDS) do
+    for _, id in ipairs(CFG.OWNER_IDS) do
         if id == LP.UserId then return true end
     end
     return false
@@ -2515,7 +3041,7 @@ xn+R1ndF/W1H/Kb+Y1cb+zx/4zoC/wDbZP8AGf564qf606i7a816dfj11+GuxotaOk3+Ef56FSfjb6nX
         IconImg.Visible = true
         IconFallback.Visible = false
     end)
-    if not ok then warn("BH Hub: banner nao carregado (" .. tostring(err) .. ")") end
+    if not ok then warn("Felps Hub: banner nao carregado (" .. tostring(err) .. ")") end
 end)
 
 local BrandApplied = nil
@@ -2546,8 +3072,8 @@ local function ApplyBrand(src)
 end
 
 local function FetchBrand()
-    if BRAND_URL == "" or not BRAND_URL:match("^https://") then return end
-    local ok, txt = pcall(function() return game:HttpGet(BRAND_URL) end)
+    if CFG.BRAND_URL == "" or not CFG.BRAND_URL:match("^https://") then return end
+    local ok, txt = pcall(function() return game:HttpGet(CFG.BRAND_URL) end)
     if ok and txt and #txt > 0 and #txt < 600 then
         local line = txt:match("[^\r\n]+")
         if line and ApplyBrand(line) then
@@ -2566,13 +3092,11 @@ task.spawn(function()
     end
 end)
 
-Section(PConfig, "Imagem do menu")
-AddButton(PConfig, "Imagem fixa definida pelo dono", function() end)
 if IsOwner() then
     Section(PConfig, "Dono")
     AddButton(PConfig, "Atualizar imagem agora", function()
         if not IsOwner() then return Toast("Sem permissao", "err", "Somente o dono pode usar isto") end
-        if BRAND_URL == "" then return Toast("BRAND_URL vazio", "warn", "Defina o link no topo do script") end
+        if CFG.BRAND_URL == "" then return Toast("CFG.BRAND_URL vazio", "warn", "Defina o link no topo do script") end
         task.spawn(function()
             BrandApplied = nil
             FetchBrand()
@@ -2580,16 +3104,80 @@ if IsOwner() then
         end)
     end)
 end
+Section(PConfig, "Notificacoes e sons")
 AddToggle(PConfig, "Sons das notificacoes", true, function(v) Sfx.On = v end)
-AddToggle(PConfig, "Desfocar o jogo com o menu aberto", false, function(v)
-    BlurOn = v
-    if MenuOpen then Tween(Blur, 0.3, { Size = v and 12 or 0 }) end
-end)
 AddButton(PConfig, "Testar notificacoes", function()
     Toast("Tudo certo por aqui", "ok")
     task.delay(0.15, function() Toast("Isto e um aviso", "warn") end)
     task.delay(0.3, function() Toast("Isto e um erro", "err") end)
 end)
+
+-- SALVAR / CARREGAR CONFIGURACOES -------------------------------------
+-- Guarda todos os toggles, sliders, opcoes e cores em BHHub_config.json.
+-- (Tema, tecla do menu e tamanho do menu ja sao salvos sozinhos.)
+local LoadConfigAuto
+do
+    local HttpService = game:GetService("HttpService")
+    local FILE, AUTO = "BHHub_config.json", "BHHub_autoload.txt"
+    local function CanFiles() return writefile and readfile and isfile end
+
+    local function SaveConfig()
+        if not CanFiles() then return Toast("Sem suporte a arquivos", "err", "Seu executor nao tem writefile/readfile") end
+        local data, n = { v = 1, T = {}, S = {}, C = {}, K = {} }, 0
+        for group, list in pairs(Reg) do
+            for name, c in pairs(list) do
+                local ok, val = pcall(c.Get)
+                if ok then data[group][name] = val; n = n + 1 end
+            end
+        end
+        local ok = pcall(function() writefile(FILE, HttpService:JSONEncode(data)) end)
+        if ok then
+            Toast("Configuracoes salvas", "ok", n .. " opcoes guardadas", "cfg")
+        else
+            Toast("Falha ao salvar", "err", "Nao foi possivel gravar o arquivo", "cfg")
+        end
+    end
+
+    local function LoadConfig(silent)
+        if not CanFiles() or not isfile(FILE) then
+            if not silent then Toast("Nada salvo", "warn", "Salve uma configuracao primeiro", "cfg") end
+            return
+        end
+        local ok, data = pcall(function() return HttpService:JSONDecode(readfile(FILE)) end)
+        if not ok or type(data) ~= "table" then
+            if not silent then Toast("Arquivo invalido", "err", "A configuracao salva esta corrompida", "cfg") end
+            return
+        end
+        local n = 0
+        for group, list in pairs(Reg) do
+            for name, val in pairs(data[group] or {}) do
+                local c = list[name]
+                if c and pcall(c.Set, val) then n = n + 1 end
+            end
+        end
+        Toast("Configuracoes carregadas", "ok", n .. " opcoes aplicadas", "cfg")
+    end
+
+    Section(PConfig, "Configuracoes salvas")
+    AddButton(PConfig, "Salvar configuracoes do menu", SaveConfig)
+    AddButton(PConfig, "Carregar configuracoes salvas", function() LoadConfig(false) end)
+    AddButton(PConfig, "Apagar configuracao salva", function()
+        local ok = pcall(function()
+            if delfile and isfile(FILE) then delfile(FILE) else writefile(FILE, "") end
+        end)
+        Toast(ok and "Configuracao apagada" or "Falha ao apagar", ok and "off" or "err", nil, "cfg")
+    end)
+    local auto = false
+    pcall(function() auto = isfile and isfile(AUTO) and readfile(AUTO) == "1" end)
+    AddToggle(PConfig, "Carregar config ao entrar", auto, function(v)
+        auto = v
+        pcall(writefile, AUTO, v and "1" or "0")
+    end)
+    -- aplicado so depois da key validada (nunca antes)
+    LoadConfigAuto = function()
+        if auto then LoadConfig(true) end
+    end
+end
 Section(PConfig, "Tecla do menu")
 local keyBtn
 local function RefreshKeyBtn()
@@ -2614,6 +3202,28 @@ end)
 Section(PConfig, "Geral")
 AddButton(PConfig, "Fechar menu", function() SetMenu(false) end)
 AddButton(PConfig, "Descarregar script", function() Unload() end)
+
+Section(PConfig, "Creditos")
+do
+    local w = NewItem(PConfig, 54)
+    local f = Instance.new("Frame")
+    f.Size = UDim2.new(1, 0, 1, 0)
+    f.BackgroundColor3 = ITEM
+    f.BorderSizePixel = 0
+    f.Parent = w
+    Corner(f, 8)
+    local st = Instance.new("UIStroke")
+    st.Color = STROKE
+    st.Transparency = 0.35
+    st.Parent = f
+    local c1 = Txt(f, "Creditos: Felps", 14, Color3.new(1, 1, 1))
+    c1.Font = Enum.Font.GothamBold
+    c1.Position = UDim2.new(0, 14, 0, 9)
+    c1.Size = UDim2.new(1, -28, 0, 18)
+    local c2 = Txt(f, "Felps Hub v" .. CFG.SCRIPT_VERSION .. " | Felps Menu", 11, MUTED)
+    c2.Position = UDim2.new(0, 14, 0, 29)
+    c2.Size = UDim2.new(1, -28, 0, 16)
+end
 
 --------------------------------------------------------------------
 -- ESP NO JOGO (otimizado)
@@ -3095,6 +3705,8 @@ Unload = function()
     task.wait(0.4)
     for _, c in ipairs(Connections) do pcall(function() c:Disconnect() end) end
     for _, c in ipairs(invConns) do pcall(function() c:Disconnect() end) end
+    if Spec.Stop then pcall(Spec.Stop, true) end
+    if Spec.FlingStop then pcall(Spec.FlingStop) end
     pcall(function() Blur:Destroy() end)
     pcall(function() Shadow:Destroy() end)
     pcall(function()
@@ -3109,12 +3721,14 @@ Unload = function()
     Gui:Destroy()
 end
 
+do
+local function build()
 --------------------------------------------------------------------
 -- TELA DE KEY (animada)
 --------------------------------------------------------------------
 local KeyFrame = Instance.new("CanvasGroup")
 KeyFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-KeyFrame.Size = UDim2.new(0, 330, 0, 190)
+KeyFrame.Size = UDim2.new(0, 380, 0, 410)
 KeyFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
 KeyFrame.BackgroundColor3 = BG
 KeyFrame.BorderSizePixel = 0
@@ -3141,19 +3755,59 @@ KStroke.Transparency = 0.4
 KStroke.Parent = KeyFrame
 Draggable(KeyFrame, KeyFrame)
 
-local KT = Txt(KeyFrame, "BH HUB", 22, Color3.new(1, 1, 1), Enum.TextXAlignment.Center)
+-- foto do menu (o banner carrega de forma assincrona: acompanha o icone do menu)
+local KeyPhoto = Instance.new("ImageLabel")
+KeyPhoto.BackgroundColor3 = SIDE
+KeyPhoto.BorderSizePixel = 0
+KeyPhoto.Position = UDim2.new(0, 16, 0, 16)
+KeyPhoto.Size = UDim2.new(1, -32, 0, 150)
+KeyPhoto.ScaleType = Enum.ScaleType.Crop
+KeyPhoto.Parent = KeyFrame
+Corner(KeyPhoto, 10)
+local KPStroke = Instance.new("UIStroke")
+KPStroke.Color = STROKE
+KPStroke.Thickness = 1
+KPStroke.Parent = KeyPhoto
+local KPFallback = Txt(KeyPhoto, "FELPS HUB", 28, ACCENT, Enum.TextXAlignment.Center)
+KPFallback.Font = Enum.Font.GothamBlack
+KPFallback.Size = UDim2.new(1, 0, 1, 0)
+local function SyncKeyPhoto()
+    if not KeyPhoto.Parent then return end
+    local has = IconImg.Visible and IconImg.Image ~= ""
+    KeyPhoto.Image = has and IconImg.Image or ""
+    KPFallback.Visible = not has
+end
+SyncKeyPhoto()
+IconImg:GetPropertyChangedSignal("Image"):Connect(SyncKeyPhoto)
+IconImg:GetPropertyChangedSignal("Visible"):Connect(SyncKeyPhoto)
+
+local KT = Txt(KeyFrame, "FELPS HUB", 22, Color3.new(1, 1, 1), Enum.TextXAlignment.Center)
 KT.Font = Enum.Font.GothamBlack
-KT.Size = UDim2.new(1, 0, 0, 44)
+KT.Position = UDim2.new(0, 0, 0, 174)
+KT.Size = UDim2.new(1, 0, 0, 30)
 local KTGrad = Instance.new("UIGradient")
 KTGrad.Color = LogoGrad.Color
 KTGrad.Parent = KT
-local KSub = Txt(KeyFrame, "Digite a key para continuar", 12, MUTED, Enum.TextXAlignment.Center)
-KSub.Position = UDim2.new(0, 0, 0, 40)
+local KVer = Txt(KeyFrame, "Versao " .. CFG.SCRIPT_VERSION .. "  |  Creditos: Felps", 12, MUTED, Enum.TextXAlignment.Center)
+KVer.Position = UDim2.new(0, 0, 0, 205)
+KVer.Size = UDim2.new(1, 0, 0, 16)
+local KInfo = Txt(KeyFrame, "Aimbot  |  ESP  |  Hitbox  |  Inventario  |  Spectar  |  Estatisticas", 11, TEXT, Enum.TextXAlignment.Center)
+KInfo.Position = UDim2.new(0, 8, 0, 224)
+KInfo.Size = UDim2.new(1, -16, 0, 16)
+local KInfo2 = Txt(KeyFrame, "Tecla do menu: " .. MenuKey.Name .. " (configuravel)", 11, MUTED, Enum.TextXAlignment.Center)
+KInfo2.Position = UDim2.new(0, 8, 0, 241)
+KInfo2.Size = UDim2.new(1, -16, 0, 16)
+local KSub = Txt(KeyFrame, "Digite a key para continuar", 12, ACCENT, Enum.TextXAlignment.Center)
+KSub.Position = UDim2.new(0, 0, 0, 268)
 KSub.Size = UDim2.new(1, 0, 0, 16)
+OnTheme(function(c)
+    KSub.TextColor3 = c
+    KPFallback.TextColor3 = c
+end)
 
 local KeyBox = Instance.new("TextBox")
 KeyBox.Size = UDim2.new(1, -40, 0, 36)
-KeyBox.Position = UDim2.new(0, 20, 0, 68)
+KeyBox.Position = UDim2.new(0, 20, 0, 290)
 KeyBox.BackgroundColor3 = ITEM
 KeyBox.BorderSizePixel = 0
 KeyBox.PlaceholderText = "Key"
@@ -3173,12 +3827,12 @@ KeyBox.Focused:Connect(function() Tween(KBoxStroke, 0.2, { Color = ACCENT }) end
 KeyBox.FocusLost:Connect(function() Tween(KBoxStroke, 0.2, { Color = STROKE }) end)
 
 local KeyMsg = Txt(KeyFrame, "", 12, Color3.fromRGB(255, 90, 90), Enum.TextXAlignment.Center)
-KeyMsg.Position = UDim2.new(0, 0, 0, 108)
+KeyMsg.Position = UDim2.new(0, 0, 0, 330)
 KeyMsg.Size = UDim2.new(1, 0, 0, 16)
 
 local KeyBtn = Instance.new("TextButton")
 KeyBtn.Size = UDim2.new(1, -40, 0, 36)
-KeyBtn.Position = UDim2.new(0, 20, 0, 134)
+KeyBtn.Position = UDim2.new(0, 20, 0, 352)
 KeyBtn.BackgroundColor3 = ACCENT
 KeyBtn.BorderSizePixel = 0
 KeyBtn.Text = "Verificar"
@@ -3191,8 +3845,11 @@ Corner(KeyBtn, 7)
 KeyBtn.MouseEnter:Connect(function() Tween(KeyBtn, 0.15, { BackgroundColor3 = ACCENT:Lerp(Color3.new(1, 1, 1), 0.25) }) end)
 KeyBtn.MouseLeave:Connect(function() Tween(KeyBtn, 0.15, { BackgroundColor3 = ACCENT }) end)
 
+-- em telas pequenas a tela da key encolhe para caber
+local KeyFit = math.clamp(((Workspace.CurrentCamera or Camera).ViewportSize.Y - 40) / 410, 0.5, 1)
+
 Tween(KeyFrame, 0.45, { GroupTransparency = 0 })
-Tween(KeyScale, 0.55, { Scale = 1 }, Enum.EasingStyle.Back)
+Tween(KeyScale, 0.55, { Scale = KeyFit }, Enum.EasingStyle.Back)
 
 local keyAnim = Connect(RunService.RenderStepped, function()
     local now = os.clock()
@@ -3204,20 +3861,65 @@ end)
 local checking = false
 local function CheckKey()
     if checking then return end
-    if KeyBox.Text == KEY then
+    if string.upper((KeyBox.Text:gsub("%s", ""))) == KEY then
         checking = true
         KeyMsg.TextColor3 = Color3.fromRGB(90, 255, 140)
         KeyMsg.Text = "Key valida!"
+        PlaySfx("key") -- som da key validada
         Tween(KeyFrame, 0.4, { GroupTransparency = 1 })
-        Tween(KeyScale, 0.4, { Scale = 0.9 })
+        Tween(KeyScale, 0.4, { Scale = KeyFit * 0.9 })
         task.delay(0.45, function()
             keyAnim:Disconnect()
             KeyFrame:Destroy()
-            KeyScreenOpen = false
             ShowPage("Visuais", true)
-            SetMenu(true)
             LoadAvatar()
-            Toast("Bem-vindo, " .. LP.DisplayName .. "!", "ok")
+
+            -- animacao: o banner aparece, gira e so entao o menu abre
+            local splash = Instance.new("CanvasGroup")
+            splash.AnchorPoint = Vector2.new(0.5, 0.5)
+            splash.Position = UDim2.new(0.5, 0, 0.5, 0)
+            splash.Size = UDim2.new(0, 240, 0, 135)
+            splash.BackgroundColor3 = SIDE
+            splash.BorderSizePixel = 0
+            splash.GroupTransparency = 1
+            splash.Parent = Gui
+            Corner(splash, 14)
+            local sst = Instance.new("UIStroke")
+            sst.Color = ACCENT
+            sst.Thickness = 2
+            sst.Parent = splash
+            local sscale = Instance.new("UIScale")
+            sscale.Scale = 0.3
+            sscale.Parent = splash
+            if IconImg.Visible and IconImg.Image ~= "" then
+                local si = Instance.new("ImageLabel")
+                si.BackgroundTransparency = 1
+                si.Size = UDim2.new(1, 0, 1, 0)
+                si.Image = IconImg.Image
+                si.ScaleType = Enum.ScaleType.Crop
+                si.Parent = splash
+            else
+                local st = Txt(splash, "FELPS HUB", 26, ACCENT, Enum.TextXAlignment.Center)
+                st.Font = Enum.Font.GothamBlack
+                st.Size = UDim2.new(1, 0, 1, 0)
+            end
+            Tween(splash, 0.35, { GroupTransparency = 0 })
+            Tween(sscale, 0.55, { Scale = 1 }, Enum.EasingStyle.Back)
+            task.wait(0.45)
+            Tween(splash, 1.1, { Rotation = 360 }, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut)
+            task.wait(1.15)
+            Tween(sscale, 0.4, { Scale = 1.5 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+            Tween(splash, 0.4, { GroupTransparency = 1 })
+            task.wait(0.3)
+            KeyScreenOpen = false
+            SetMenu(true)
+            task.delay(0.4, function() splash:Destroy() end)
+            local pg = Pages.Visuais and Pages.Visuais:FindFirstChildWhichIsA("ScrollingFrame")
+            if pg then AnimatePage(pg) end
+            Toast("Bem-vindo, " .. LP.DisplayName .. "!", "ok", "Key valida. Menu liberado", "welcome", true)
+            PlaySfx("welcome") -- audio de boas-vindas ao abrir o menu
+            if LoadConfigAuto then task.delay(0.6, LoadConfigAuto) end
+            if CheckUpdateAuto then task.delay(2, CheckUpdateAuto) end
         end)
     else
         KeyMsg.Text = "Key incorreta"
@@ -3232,5 +3934,9 @@ end
 KeyBtn.MouseButton1Click:Connect(CheckKey)
 KeyBox.FocusLost:Connect(function(enter) if enter then CheckKey() end end)
 
+end
+build()
+end
+
 RefreshPreview()
-print("BH Hub v5 carregado | Key: ??? | tecla do menu: " .. MenuKey.Name .. " (configuravel em Configuracoes)")
+print("Felps Hub v" .. CFG.SCRIPT_VERSION_2.2 .. " carregado | tecla do menu: " .. MenuKey.Name .. " (configuravel em Configuracoes)")
